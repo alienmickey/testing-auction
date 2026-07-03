@@ -59,7 +59,7 @@
         .bid-box-title { font-size: 12px; color: #5f6368; font-weight: 500; }
         .bid-count-badge { font-size: 12px; color: #1a73e8; background: #e8f0fe; padding: 4px 12px; border-radius: 12px; font-weight: 600; }
         .bid-count-zero { background: #f1f3f4; color: #70757a; }
-        .price-text font-size: 26px; color: #202124; font-weight: 700; font-family: inherit; margin: 4px 0; }
+        .price-text { font-size: 26px; color: #202124; font-weight: 700; font-family: inherit; margin: 4px 0; }
         .fee-remark { font-size: 11px; color: #b06000; font-weight: 400; line-height: 1.4; border-top: 1px solid #e8eaed; padding-top: 6px; margin-top: 6px; }
 
         .quick-tap-container { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin-bottom: 16px; }
@@ -210,7 +210,6 @@
     let currentLang = localStorage.getItem('mic_lang') || 'zh'; 
     let cacheAuctionSnapshot = null;
 
-    // ⏱️ 伺服器時間校正核心變數
     let serverClockOffset = 0; 
     let hasSyncedClock = false;
 
@@ -317,13 +316,11 @@
         }
     }
 
-    // ⏱️ 核心時鐘同步：當獲取大會設定時，精準算出買家電腦與雲端伺服器的時間差
     onSnapshot(doc(db, "config", "global_settings"), (docSnap) => {
         if (docSnap.exists()) {
             const data = docSnap.data();
             if (data.deadline) globalDeadlineISO = data.deadline;
             
-            // 抓取 Firestore 近期某個寫入的雲端時間（此處以伺服器時間為參考校正）
             if (data.serverTimeSnapshot) {
                 const cloudTime = new Date(data.serverTimeSnapshot).getTime();
                 const localTime = new Date().getTime();
@@ -347,7 +344,6 @@
         renderAuctionGrid(snapshot);
     });
 
-    // 🔄 修正動態語系刷新 Bug ＆ 注入限制
     function renderAuctionGrid(snapshot) {
         const container = document.getElementById('auction-container');
         const currentInputs = {};
@@ -419,14 +415,12 @@
         bindQuickTapEvents();
     }
 
-    // ⏱️ 同步校正校準倒數計時器
     setInterval(() => {
         if (!globalDeadlineISO) return;
         const timerElement = document.getElementById('main-countdown');
         const timerBox = document.getElementById('timer-box');
         const timerTitle = document.getElementById('timer-title');
         
-        // 使用校正後的精準雲端時間進行timeLeft運算
         const correctedNow = new Date().getTime() + serverClockOffset;
         const timeLeft = new Date(globalDeadlineISO).getTime() - correctedNow;
         const t = i18n[currentLang];
@@ -492,7 +486,6 @@
                     return;
                 }
                 
-                // 解構出公開資料與敏感個資
                 const { name, ig, mobile, email, paypal, address } = savedUser;
 
                 submitBtn.disabled = true;
@@ -514,38 +507,34 @@
                         const currentBids = sfDoc.get('bids') || [];
                         const timestampISO = new Date().toISOString();
                         
-                        // 🔒 隱私分離安全策略：公開區僅寫入名字與IG，防止路人爬蟲抓走個資
                         currentBids.push({
                             name, ig,
                             amount: bidAmount,
                             timestamp: timestampISO
                         });
 
+                        // ✅ 修正：這裡只更新商品本身的文檔，徹底解決多商品同時出價被鎖定卡死的 Bug
                         transaction.update(docRef, {
                             currentHighestBid: bidAmount,
                             bids: currentBids
                         });
 
-                        // ⏱️ 安全時鐘延長判定（結合伺服器時間校正）
                         if (globalDeadlineISO) {
                             const currentDeadlineTime = new Date(globalDeadlineISO).getTime();
                             const correctedNow = new Date().getTime() + serverClockOffset;
                             
+                            // ✅ 修正：只有真正進入最後 2 分鐘壓哨時間時，才去更新 config/global_settings 大會時鐘
                             if (currentDeadlineTime - correctedNow <= 120000 && currentDeadlineTime - correctedNow > 0) {
                                 const newDeadlineISO = new Date(currentDeadlineTime + 120000).toISOString();
                                 transaction.update(doc(db, "config", "global_settings"), { 
                                     deadline: newDeadlineISO,
-                                    serverTimeSnapshot: timestampISO // 同步更新伺服器基準時間戳
-                                });
-                            } else {
-                                transaction.update(doc(db, "config", "global_settings"), { 
-                                    serverTimeSnapshot: timestampISO 
+                                    serverTimeSnapshot: timestampISO
                                 });
                             }
                         }
                     });
 
-                    // 🔒 隱私分離安全策略：敏感個資單獨拋送到獨立的隱密獨立集合 (網頁端其他人讀不到)
+                    // 🔒 敏感個資單獨拋送到獨立的隱密集合 (搭配後台 Security Rules 實現安全隔離)
                     await addDoc(collection(db, "private_bids"), {
                         itemId,
                         name, ig, mobile, email, paypal, address,
